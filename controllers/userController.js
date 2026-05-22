@@ -1,11 +1,23 @@
 import User from "../models/User.js";
+import Attachment from "../models/Attachment.js";
+import imagekit from "../configs/imageKit.js";
 import bcrypt from "bcrypt";
 import jwt from "jsonwebtoken";
-import Car from "../models/Car.js";
+import fs from "fs";
 
 const generateToken = (userId) => {
     const payload = userId;
     return jwt.sign(payload, process.env.JWT_SECRET);
+};
+
+const uploadToImageKit = async (filePath, fileName, folder) => {
+    const fileBuffer = fs.readFileSync(filePath);
+    const response = await imagekit.upload({
+        file: fileBuffer,
+        fileName,
+        folder
+    });
+    return response;
 };
 
 export const registerUser = async (req, res) => {
@@ -86,13 +98,93 @@ export const switchRole = async (req, res) => {
     }
 };
 
-export const getCars = async (req, res) => {
+export const uploadDrivingLicense = async (req, res) => {
     try {
-        const cars = await Car.find({ 
-            isAvailable: true, 
-            verification_status: "approved" 
-        }).populate("business");
-        res.json({ success: true, cars });
+        const { _id } = req.user;
+
+        if (!req.files || req.files.length === 0) {
+            return res.json({ success: false, message: "At least one license document is required" });
+        }
+
+        const uploadedAttachments = [];
+        for (const file of req.files) {
+            const ikResponse = await uploadToImageKit(
+                file.path,
+                file.originalname,
+                "/users/licenses"
+            );
+            const attachment = await Attachment.create({
+                fileId: ikResponse.fileId,
+                url: ikResponse.url,
+                thumbnailUrl: ikResponse.thumbnailUrl || null,
+                type: "document",
+                category: "driver_license",
+                entityType: "user",
+                entityId: _id.toString(),
+                size: ikResponse.size || null,
+                format: ikResponse.fileType || null
+            });
+            uploadedAttachments.push(attachment);
+        }
+
+        await User.findByIdAndUpdate(_id, { verificationStatus: "pending" });
+
+        res.json({
+            success: true,
+            message: "License uploaded successfully. Awaiting admin approval.",
+            attachments: uploadedAttachments
+        });
+    } catch (error) {
+        console.log(error.message);
+        res.json({ success: false, message: error.message });
+    }
+};
+
+export const deleteDrivingLicense = async (req, res) => {
+    try {
+        const { _id, isVerified } = req.user;
+        const { attachmentId } = req.body;
+
+        if (isVerified) {
+            return res.json({ success: false, message: "Verified users cannot delete their license documents" });
+        }
+
+        if (!attachmentId) {
+            return res.json({ success: false, message: "Attachment ID is required" });
+        }
+
+        const attachment = await Attachment.findOne({
+            _id: attachmentId,
+            entityType: "user",
+            entityId: _id.toString(),
+            category: "driver_license"
+        });
+
+        if (!attachment) {
+            return res.json({ success: false, message: "Attachment not found" });
+        }
+
+        await imagekit.deleteFile(attachment.fileId);
+        await Attachment.findByIdAndDelete(attachmentId);
+
+        res.json({ success: true, message: "License document deleted successfully" });
+    } catch (error) {
+        console.log(error.message);
+        res.json({ success: false, message: error.message });
+    }
+};
+
+export const getMyLicenses = async (req, res) => {
+    try {
+        const { _id } = req.user;
+
+        const attachments = await Attachment.find({
+            entityType: "user",
+            entityId: _id.toString(),
+            category: "driver_license"
+        }).sort({ createdAt: -1 });
+
+        res.json({ success: true, attachments });
     } catch (error) {
         console.log(error.message);
         res.json({ success: false, message: error.message });

@@ -48,11 +48,11 @@ const reviewSchema = new mongoose.Schema({
 reviewSchema.pre('save', function(next) {
     if (this.bookingType === 'car') {
         if (!this.car) {
-            next(new Error('Car review must have a car reference'));
+            return next(new Error('Car review must have a car reference'));
         }
     } else if (this.bookingType === 'driver') {
         if (!this.independentDriver) {
-            next(new Error('Driver review must have an independent driver reference'));
+            return next(new Error('Driver review must have an independent driver reference'));
         }
     }
     next();

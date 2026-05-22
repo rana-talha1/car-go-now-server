@@ -1,11 +1,21 @@
 import Business from "../models/Business.js";
+import PlatformFees from "../models/PlatformFees.js";
+import Attachment from "../models/Attachment.js";
+import imagekit from "../configs/imageKit.js";
 import User from "../models/User.js";
 import bcrypt from "bcrypt";
 import jwt from "jsonwebtoken";
+import fs from "fs";
 
 const generateToken = (userId) => {
     const payload = userId;
     return jwt.sign(payload, process.env.JWT_SECRET);
+};
+
+const uploadToImageKit = async (filePath, fileName, folder) => {
+    const fileBuffer = fs.readFileSync(filePath);
+    const response = await imagekit.upload({ file: fileBuffer, fileName, folder });
+    return response;
 };
 
 export const registerBusinessOwner = async (req, res) => {
@@ -144,6 +154,36 @@ export const getBusinessProfile = async (req, res) => {
     }
 };
 
+export const updateBankDetails = async (req, res) => {
+    try {
+        const { _id } = req.user;
+        const { bank_name, account_number, account_name } = req.body;
+
+        if (!bank_name || !account_number || !account_name) {
+            return res.json({ success: false, message: "Fill all bank detail fields" });
+        }
+
+        const business = await Business.findOne({ owner: _id });
+        if (!business) {
+            return res.json({ success: false, message: "Business not found" });
+        }
+
+        business.bank_name = bank_name;
+        business.account_number = account_number;
+        business.account_name = account_name;
+        await business.save();
+
+        res.json({
+            success: true,
+            message: "Bank details updated successfully",
+            business
+        });
+    } catch (error) {
+        console.log(error.message);
+        res.json({ success: false, message: error.message });
+    }
+};
+
 export const updateBusinessProfile = async (req, res) => {
     try {
         const { _id } = req.user;
@@ -171,6 +211,94 @@ export const updateBusinessProfile = async (req, res) => {
             message: "Business profile updated",
             business 
         });
+    } catch (error) {
+        console.log(error.message);
+        res.json({ success: false, message: error.message });
+    }
+};
+
+export const uploadFeePaymentProof = async (req, res) => {
+    try {
+        const { _id } = req.user;
+        const { feeId } = req.body;
+
+        if (!feeId) {
+            return res.json({ success: false, message: "Fee ID is required" });
+        }
+
+        if (!req.file) {
+            return res.json({ success: false, message: "Payment screenshot is required" });
+        }
+
+        const business = await Business.findOne({ owner: _id });
+        if (!business) {
+            return res.json({ success: false, message: "Business not found" });
+        }
+
+        const fee = await PlatformFees.findOne({ _id: feeId, business: business._id });
+        if (!fee) {
+            return res.json({ success: false, message: "Fee record not found" });
+        }
+
+        if (fee.payment_status === "paid") {
+            return res.json({ success: false, message: "This fee has already been paid" });
+        }
+
+        if (fee.proof_attachment) {
+            const existing = await Attachment.findById(fee.proof_attachment);
+            if (existing) {
+                await imagekit.deleteFile(existing.fileId);
+                await Attachment.findByIdAndDelete(existing._id);
+            }
+        }
+
+        const ikResponse = await uploadToImageKit(
+            req.file.path,
+            req.file.originalname,
+            "/fees/proofs"
+        );
+
+        const attachment = await Attachment.create({
+            fileId: ikResponse.fileId,
+            url: ikResponse.url,
+            thumbnailUrl: ikResponse.thumbnailUrl || null,
+            type: "image",
+            category: "fee_payment_proof",
+            entityType: "platform_fee",
+            entityId: fee._id.toString(),
+            size: ikResponse.size || null,
+            format: ikResponse.fileType || null
+        });
+
+        fee.proof_attachment = attachment._id;
+        fee.payment_status = "pending_verification";
+        await fee.save();
+
+        res.json({
+            success: true,
+            message: "Payment proof uploaded. Awaiting admin verification.",
+            attachment
+        });
+    } catch (error) {
+        console.log(error.message);
+        res.json({ success: false, message: error.message });
+    }
+};
+
+export const getBusinessFees = async (req, res) => {
+    try {
+        const { _id } = req.user;
+
+        const business = await Business.findOne({ owner: _id });
+        if (!business) {
+            return res.json({ success: false, message: "Business not found" });
+        }
+
+        const fees = await PlatformFees.find({ business: business._id })
+            .populate("proof_attachment", "url")
+            .sort({ createdAt: -1 });
+
+        res.json({ success: true, fees });
     } catch (error) {
         console.log(error.message);
         res.json({ success: false, message: error.message });

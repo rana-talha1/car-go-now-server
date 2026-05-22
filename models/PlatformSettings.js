@@ -22,9 +22,6 @@ const platformSettingsSchema = new mongoose.Schema({
     }
 }, { timestamps: true });
 
-// Index for faster queries
-platformSettingsSchema.index({ key: 1 });
-
 const PlatformSettings = mongoose.model('PlatformSettings', platformSettingsSchema);
 
 export default PlatformSettings;

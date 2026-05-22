@@ -40,7 +40,6 @@ const userSchema = new mongoose.Schema({
 }, { timestamps: true });
 
 // Index for faster queries
-userSchema.index({ email: 1 });
 userSchema.index({ hasRoles: 1 });
 userSchema.index({ currentRole: 1 });
 userSchema.index({ verificationStatus: 1 });

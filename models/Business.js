@@ -31,6 +31,18 @@ const businessSchema = new mongoose.Schema({
         type: String, 
         enum: ["active", "blocked"], 
         default: "active" 
+    },
+    bank_name: { 
+        type: String, 
+        default: null 
+    },
+    account_number: { 
+        type: String, 
+        default: null 
+    },
+    account_name: { 
+        type: String, 
+        default: null 
     }
 }, { timestamps: true });
 

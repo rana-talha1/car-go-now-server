@@ -27,7 +27,8 @@ const attachmentSchema = new mongoose.Schema({
             "business_logo", 
             "car_document", 
             "booking_receipt", 
-            "payment_proof"
+            "booking_payment_proof",
+            "fee_payment_proof"
         ], 
         required: true 
     },

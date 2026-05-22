@@ -44,6 +44,18 @@ const independentDriverSchema = new mongoose.Schema({
     isActive: { 
         type: Boolean, 
         default: false 
+    },
+    bank_name: { 
+        type: String, 
+        default: null 
+    },
+    account_number: { 
+        type: String, 
+        default: null 
+    },
+    account_name: { 
+        type: String, 
+        default: null 
     }
 }, { timestamps: true });
 

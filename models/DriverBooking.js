@@ -22,7 +22,7 @@ const driverBookingSchema = new mongoose.Schema({
     },
     status: { 
         type: String, 
-        enum: ["pending", "confirmed", "rejected", "completed", "cancelled"], 
+        enum: ["awaiting_payment_proof", "pending", "confirmed", "rejected", "completed", "cancelled"], 
         default: "pending" 
     },
     price: { 
@@ -32,6 +32,21 @@ const driverBookingSchema = new mongoose.Schema({
     description: { 
         type: String, 
         default: '' 
+    },
+    paymentMethod: { 
+        type: String, 
+        enum: ["cash", "prepaid"], 
+        required: true 
+    },
+    paymentStatus: { 
+        type: String, 
+        enum: ["unpaid", "awaiting_proof", "pending_verification", "paid"], 
+        default: "unpaid" 
+    },
+    payment_proof: { 
+        type: mongoose.Schema.Types.ObjectId, 
+        ref: 'Attachment', 
+        default: null 
     },
     confirmedAt: { 
         type: Date, 
