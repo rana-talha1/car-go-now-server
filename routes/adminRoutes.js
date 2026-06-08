@@ -9,10 +9,29 @@ import {
     blockDriver,
     unblockDriver,
     getPlatformSettings,
-    updatePlatformSetting
+    updatePlatformSetting,
+    verifyBookingPayment,
+    verifyUserLicense,
+    rejectUserLicense,
+    approveBusiness,
+    rejectBusiness,
+    approveDriver,
+    rejectDriver,
+    approveCar,
+    rejectCar,
+    getPendingApprovals,
+    getAllBusinesses,
+    getAllDrivers,
+    getAllCars,
+    getAllUsers,
+    getAllBookings,
+    getPendingLicenses,
+    getAdminDashboard
 } from "../controllers/adminController.js";
 
 const adminRouter = express.Router();
+
+adminRouter.get('/dashboard', protect, requireRole('super_admin'), getAdminDashboard);
 
 adminRouter.post('/fees/generate', protect, requireRole('super_admin'), triggerFeeGeneration);
 adminRouter.get('/fees', protect, requireRole('super_admin'), getPlatformFees);
@@ -26,5 +45,27 @@ adminRouter.post('/driver/unblock', protect, requireRole('super_admin'), unblock
 
 adminRouter.get('/settings', protect, requireRole('super_admin'), getPlatformSettings);
 adminRouter.put('/settings', protect, requireRole('super_admin'), updatePlatformSetting);
+
+adminRouter.post('/booking/verify-payment', protect, requireRole('super_admin'), verifyBookingPayment);
+
+adminRouter.post('/user/verify-license', protect, requireRole('super_admin'), verifyUserLicense);
+adminRouter.post('/user/reject-license', protect, requireRole('super_admin'), rejectUserLicense);
+
+adminRouter.post('/business/approve', protect, requireRole('super_admin'), approveBusiness);
+adminRouter.post('/business/reject', protect, requireRole('super_admin'), rejectBusiness);
+
+adminRouter.post('/driver/approve', protect, requireRole('super_admin'), approveDriver);
+adminRouter.post('/driver/reject', protect, requireRole('super_admin'), rejectDriver);
+
+adminRouter.post('/car/approve', protect, requireRole('super_admin'), approveCar);
+adminRouter.post('/car/reject', protect, requireRole('super_admin'), rejectCar);
+
+adminRouter.get('/pending-approvals', protect, requireRole('super_admin'), getPendingApprovals);
+adminRouter.get('/businesses', protect, requireRole('super_admin'), getAllBusinesses);
+adminRouter.get('/drivers', protect, requireRole('super_admin'), getAllDrivers);
+adminRouter.get('/cars', protect, requireRole('super_admin'), getAllCars);
+adminRouter.get('/users', protect, requireRole('super_admin'), getAllUsers);
+adminRouter.get('/bookings', protect, requireRole('super_admin'), getAllBookings);
+adminRouter.get('/pending-licenses', protect, requireRole('super_admin'), getPendingLicenses);
 
 export default adminRouter;

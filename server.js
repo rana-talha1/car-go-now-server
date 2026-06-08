@@ -10,6 +10,7 @@ import businessDriverRouter from "./routes/businessDriverRoutes.js";
 import carRouter from "./routes/carRoutes.js";
 import adminRouter from "./routes/adminRoutes.js";
 import reviewRouter from "./routes/reviewRoutes.js";
+import notificationRouter from "./routes/notificationRoutes.js";
 
 const app = express();
 
@@ -27,6 +28,7 @@ app.use('/api/business-driver', businessDriverRouter);
 app.use('/api/car', carRouter);
 app.use('/api/admin', adminRouter);
 app.use('/api/reviews', reviewRouter);
+app.use('/api/notifications', notificationRouter);
 
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => console.log(`Server running on port ${PORT}`));
