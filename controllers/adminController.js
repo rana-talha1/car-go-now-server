@@ -331,18 +331,15 @@ export const approveBusiness = async (req, res) => {
             return res.json({ success: false, message: "businessId is required" });
         }
 
-        const business = await Business.findById(businessId);
+        const business = await Business.findByIdAndUpdate(
+            businessId,
+            { status: "active" },
+            { new: true }
+        );
+
         if (!business) {
             return res.json({ success: false, message: "Business not found" });
         }
-
-        if (business.isApproved) {
-            return res.json({ success: false, message: "Business is already approved" });
-        }
-
-        business.isApproved = true;
-        business.status = "active";
-        await business.save();
 
         res.json({ success: true, message: "Business approved", business });
     } catch (error) {
@@ -359,14 +356,15 @@ export const rejectBusiness = async (req, res) => {
             return res.json({ success: false, message: "businessId and reason are required" });
         }
 
-        const business = await Business.findById(businessId);
+        const business = await Business.findByIdAndUpdate(
+            businessId,
+            { status: "blocked" },
+            { new: true }
+        );
+
         if (!business) {
             return res.json({ success: false, message: "Business not found" });
         }
-
-        business.isApproved = false;
-        business.status = "inactive";
-        await business.save();
 
         res.json({ success: true, message: "Business rejected", business, reason });
     } catch (error) {
@@ -383,19 +381,15 @@ export const approveDriver = async (req, res) => {
             return res.json({ success: false, message: "driverId is required" });
         }
 
-        const driver = await IndependentDriver.findById(driverId);
+        const driver = await IndependentDriver.findByIdAndUpdate(
+            driverId,
+            { verification_status: "approved", status: "active", isActive: true },
+            { new: true }
+        );
+
         if (!driver) {
             return res.json({ success: false, message: "Driver not found" });
         }
-
-        if (driver.isApproved) {
-            return res.json({ success: false, message: "Driver is already approved" });
-        }
-
-        driver.isApproved = true;
-        driver.status = "active";
-        driver.isActive = true;
-        await driver.save();
 
         res.json({ success: true, message: "Driver approved", driver });
     } catch (error) {
@@ -412,15 +406,15 @@ export const rejectDriver = async (req, res) => {
             return res.json({ success: false, message: "driverId and reason are required" });
         }
 
-        const driver = await IndependentDriver.findById(driverId);
+        const driver = await IndependentDriver.findByIdAndUpdate(
+            driverId,
+            { verification_status: "rejected", status: "inactive", isActive: false },
+            { new: true }
+        );
+
         if (!driver) {
             return res.json({ success: false, message: "Driver not found" });
         }
-
-        driver.isApproved = false;
-        driver.status = "inactive";
-        driver.isActive = false;
-        await driver.save();
 
         res.json({ success: true, message: "Driver rejected", driver, reason });
     } catch (error) {
@@ -437,17 +431,15 @@ export const approveCar = async (req, res) => {
             return res.json({ success: false, message: "carId is required" });
         }
 
-        const car = await Car.findById(carId);
+        const car = await Car.findByIdAndUpdate(
+            carId,
+            { verification_status: "approved" },
+            { new: true }
+        );
+
         if (!car) {
             return res.json({ success: false, message: "Car not found" });
         }
-
-        if (car.isApproved === "approved") {
-            return res.json({ success: false, message: "Car is already approved" });
-        }
-
-        car.isApproved = "approved";
-        await car.save();
 
         res.json({ success: true, message: "Car approved", car });
     } catch (error) {
@@ -464,13 +456,15 @@ export const rejectCar = async (req, res) => {
             return res.json({ success: false, message: "carId and reason are required" });
         }
 
-        const car = await Car.findById(carId);
+        const car = await Car.findByIdAndUpdate(
+            carId,
+            { verification_status: "rejected" },
+            { new: true }
+        );
+
         if (!car) {
             return res.json({ success: false, message: "Car not found" });
         }
-
-        car.isApproved = "rejected";
-        await car.save();
 
         res.json({ success: true, message: "Car rejected", car, reason });
     } catch (error) {
@@ -486,14 +480,15 @@ export const getPendingApprovals = async (req, res) => {
             pendingDrivers,
             pendingCars,
             pendingLicenses,
-            pendingBookingPayments,
+            pendingCarPayments,
+            pendingDriverPayments,
             pendingFeePayments
         ] = await Promise.all([
-            Business.countDocuments({ isApproved: false }),
-            IndependentDriver.countDocuments({ isApproved: false }),
-            Car.countDocuments({ isApproved: "pending" }),
+            Business.countDocuments({ status: "blocked" }),
+            IndependentDriver.countDocuments({ verification_status: "pending" }),
+            Car.countDocuments({ verification_status: "pending" }),
             User.countDocuments({ isVerified: false }),
-            CarBooking.countDocuments({ paymentStatus: "pending_verification" }) +
+            CarBooking.countDocuments({ paymentStatus: "pending_verification" }),
             DriverBooking.countDocuments({ paymentStatus: "pending_verification" }),
             PlatformFees.countDocuments({ payment_status: "pending_verification" })
         ]);
@@ -505,7 +500,7 @@ export const getPendingApprovals = async (req, res) => {
                 drivers: pendingDrivers,
                 cars: pendingCars,
                 licenses: pendingLicenses,
-                bookingPayments: pendingBookingPayments,
+                bookingPayments: pendingCarPayments + pendingDriverPayments,
                 feePayments: pendingFeePayments
             }
         });
@@ -517,11 +512,10 @@ export const getPendingApprovals = async (req, res) => {
 
 export const getAllBusinesses = async (req, res) => {
     try {
-        const { status, isApproved, page = 1, limit = 20 } = req.query;
+        const { status, page = 1, limit = 20 } = req.query;
 
         const filter = {};
         if (status) filter.status = status;
-        if (isApproved !== undefined) filter.isApproved = isApproved === "true";
 
         const pageNum = Math.max(1, parseInt(page));
         const limitNum = Math.min(50, Math.max(1, parseInt(limit)));
@@ -549,11 +543,11 @@ export const getAllBusinesses = async (req, res) => {
 
 export const getAllDrivers = async (req, res) => {
     try {
-        const { status, isApproved, page = 1, limit = 20 } = req.query;
+        const { status, verification_status, page = 1, limit = 20 } = req.query;
 
         const filter = {};
         if (status) filter.status = status;
-        if (isApproved !== undefined) filter.isApproved = isApproved === "true";
+        if (verification_status) filter.verification_status = verification_status;
 
         const pageNum = Math.max(1, parseInt(page));
         const limitNum = Math.min(50, Math.max(1, parseInt(limit)));
@@ -581,10 +575,10 @@ export const getAllDrivers = async (req, res) => {
 
 export const getAllCars = async (req, res) => {
     try {
-        const { isApproved, isAvailable, page = 1, limit = 20 } = req.query;
+        const { verification_status, isAvailable, page = 1, limit = 20 } = req.query;
 
         const filter = {};
-        if (isApproved) filter.isApproved = isApproved;
+        if (verification_status) filter.verification_status = verification_status;
         if (isAvailable !== undefined) filter.isAvailable = isAvailable === "true";
 
         const pageNum = Math.max(1, parseInt(page));
@@ -822,19 +816,19 @@ export const getAdminDashboard = async (req, res) => {
         ] = await Promise.all([
             User.countDocuments(),
             Business.countDocuments(),
-            Business.countDocuments({ isApproved: true, status: "active" }),
+            Business.countDocuments({ status: "active" }),
             IndependentDriver.countDocuments(),
-            IndependentDriver.countDocuments({ isApproved: true, isActive: true }),
+            IndependentDriver.countDocuments({ verification_status: "approved", isActive: true }),
             Car.countDocuments(),
-            Car.countDocuments({ isApproved: "approved" }),
+            Car.countDocuments({ verification_status: "approved" }),
             CarBooking.countDocuments(),
             DriverBooking.countDocuments(),
             CarBooking.countDocuments({ status: "completed" }),
             DriverBooking.countDocuments({ status: "completed" }),
             Promise.all([
-                Business.countDocuments({ isApproved: false }),
-                IndependentDriver.countDocuments({ isApproved: false }),
-                Car.countDocuments({ isApproved: "pending" }),
+                Business.countDocuments({ status: "blocked" }),
+                IndependentDriver.countDocuments({ verification_status: "pending" }),
+                Car.countDocuments({ verification_status: "pending" }),
                 User.countDocuments({ isVerified: false }),
                 CarBooking.countDocuments({ paymentStatus: "pending_verification" }),
                 DriverBooking.countDocuments({ paymentStatus: "pending_verification" }),
