@@ -4,6 +4,11 @@ import imagekit from "../configs/imageKit.js";
 import bcrypt from "bcrypt";
 import jwt from "jsonwebtoken";
 import fs from "fs";
+import {
+    createPasswordResetToken,
+    hashPasswordResetToken,
+    sendPasswordResetEmail
+} from "../utils/passwordReset.js";
 
 const generateToken = (userId) => {
     const payload = userId;
@@ -191,5 +196,77 @@ export const getMyLicenses = async (req, res) => {
     } catch (error) {
         console.log(error.message);
         res.json({ success: false, message: error.message });
+    }
+};
+
+export const forgotPassword = async (req, res) => {
+    const response = {
+        success: true,
+        message: "If an account exists for that email, a password reset link has been sent."
+    };
+
+    try {
+        const email = req.body.email?.trim().toLowerCase();
+        if (!email) {
+            return res.json({ success: false, message: "Email is required" });
+        }
+
+        const user = await User.findOne({ email });
+        if (!user) return res.json(response);
+
+        const { token, tokenHash, expiresAt } = createPasswordResetToken();
+        user.passwordResetToken = tokenHash;
+        user.passwordResetExpires = expiresAt;
+        await user.save({ validateBeforeSave: false });
+
+        const clientUrl = (process.env.CLIENT_URL || "http://localhost:5173").replace(/\/$/, "");
+
+        try {
+            await sendPasswordResetEmail({
+                to: user.email,
+                resetUrl: `${clientUrl}/reset-password/${token}`
+            });
+        } catch (error) {
+            user.passwordResetToken = undefined;
+            user.passwordResetExpires = undefined;
+            await user.save({ validateBeforeSave: false });
+            console.error(`Password reset email failed: ${error.message}`);
+        }
+
+        res.json(response);
+    } catch (error) {
+        console.log(error.message);
+        res.json({ success: false, message: "Unable to process password reset request" });
+    }
+};
+
+export const resetPassword = async (req, res) => {
+    try {
+        const { token, password } = req.body;
+        if (!token || !password || password.length < 8) {
+            return res.json({
+                success: false,
+                message: "A valid token and password of at least 8 characters are required"
+            });
+        }
+
+        const user = await User.findOne({
+            passwordResetToken: hashPasswordResetToken(token),
+            passwordResetExpires: { $gt: new Date() }
+        }).select("+passwordResetToken +passwordResetExpires");
+
+        if (!user) {
+            return res.json({ success: false, message: "Reset link is invalid or has expired" });
+        }
+
+        user.password = await bcrypt.hash(password, 10);
+        user.passwordResetToken = undefined;
+        user.passwordResetExpires = undefined;
+        await user.save();
+
+        res.json({ success: true, message: "Password reset successfully. You can now log in." });
+    } catch (error) {
+        console.log(error.message);
+        res.json({ success: false, message: "Unable to reset password" });
     }
 };

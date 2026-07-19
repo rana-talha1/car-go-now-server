@@ -20,6 +20,13 @@ JWT_SECRET=your_jwt_secret
 IMAGEKIT_PUBLIC_KEY=your_imagekit_public_key
 IMAGEKIT_PRIVATE_KEY=your_imagekit_private_key
 IMAGEKIT_URL_ENDPOINT=your_imagekit_url_endpoint
+CLIENT_URL=http://localhost:5173
+SMTP_HOST=smtp.gmail.com
+SMTP_PORT=587
+SMTP_SECURE=false
+SMTP_USER=your_google_account@gmail.com
+SMTP_PASS=your_google_app_password
+SMTP_FROM=Car Rental <your_google_account@gmail.com>
 ```
 
 ### Run Development Server
@@ -57,6 +64,7 @@ npm run seed
 ### User Management
 - ✅ Multi-role system (Customer, Business Owner, Independent Driver, Super Admin)
 - ✅ JWT authentication
+- ✅ Email password reset
 - ✅ Role switching
 - ✅ License upload & verification
 
@@ -107,7 +115,7 @@ npm run seed
 
 ## 📊 Statistics
 
-- **Total Endpoints:** 98
+- **Total Endpoints:** 100
 - **Controllers:** 13
 - **Models:** 13
 - **Routes:** 9
@@ -163,6 +171,7 @@ npm run seed
 - dotenv (^16.5.0)
 - imagekit (^6.0.0)
 - multer (^2.0.1)
+- nodemailer
 
 ### Development
 - nodemon (^3.1.10)
@@ -172,7 +181,7 @@ npm run seed
 ## 🌐 API Overview
 
 ### User Routes (`/api/user`)
-- Register, Login, Profile
+- Register, Login, Forgot/Reset password, Profile
 - License upload & management
 - Role switching
 
