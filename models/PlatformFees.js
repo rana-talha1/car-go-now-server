@@ -72,8 +72,14 @@ platformFeesSchema.pre('save', function(next) {
 });
 
 // Index for faster queries
-platformFeesSchema.index({ business: 1 });
-platformFeesSchema.index({ independentDriver: 1 });
+platformFeesSchema.index(
+    { business: 1, period: 1 },
+    { unique: true, partialFilterExpression: { business: { $type: "objectId" } } }
+);
+platformFeesSchema.index(
+    { independentDriver: 1, period: 1 },
+    { unique: true, partialFilterExpression: { independentDriver: { $type: "objectId" } } }
+);
 platformFeesSchema.index({ entity_type: 1 });
 platformFeesSchema.index({ payment_status: 1 });
 platformFeesSchema.index({ dueAt: 1 });

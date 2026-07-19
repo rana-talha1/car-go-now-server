@@ -52,9 +52,17 @@ const carSchema = new mongoose.Schema({
         enum: ["pending", "approved", "rejected"], 
         default: "pending" 
     },
-    isAvailable: { 
-        type: Boolean, 
-        default: true 
+    isAvailable: {
+        type: Boolean,
+        default: true
+    },
+    bookingLock: {
+        type: {
+            token: String,
+            expiresAt: Date
+        },
+        default: null,
+        select: false
     }
 }, { timestamps: true });
 

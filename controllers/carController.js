@@ -506,15 +506,19 @@ export const getCarById = async (req, res) => {
     try {
         const { carId } = req.params;
 
-        const car = await Car.findById(carId).populate("business", "name phone city address status");
+        const car = await Car.findOne({
+            _id: carId,
+            verification_status: "approved",
+            isAvailable: true
+        }).populate("business", "name phone city address status");
         if (!car) {
             return res.json({
                 success: false,
-                message: "Car not found"
+                message: "Car not found or unavailable"
             });
         }
 
-        if (car.business.status === "blocked") {
+        if (!car.business || car.business.status !== "active") {
             return res.json({
                 success: false,
                 message: "This car is not available"
@@ -523,7 +527,8 @@ export const getCarById = async (req, res) => {
 
         const attachments = await Attachment.find({
             entityType: "car",
-            entityId: carId
+            entityId: carId,
+            category: "car_image"
         });
 
         res.json({ success: true, car, attachments });

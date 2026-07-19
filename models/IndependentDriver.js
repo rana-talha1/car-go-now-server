@@ -56,6 +56,14 @@ const independentDriverSchema = new mongoose.Schema({
     account_name: { 
         type: String, 
         default: null 
+    },
+    bookingLock: {
+        type: {
+            token: String,
+            expiresAt: Date
+        },
+        default: null,
+        select: false
     }
 }, { timestamps: true });
 

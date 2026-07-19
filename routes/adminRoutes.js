@@ -17,11 +17,14 @@ import {
     rejectBusiness,
     approveDriver,
     rejectDriver,
+    approveBusinessDriver,
+    rejectBusinessDriver,
     approveCar,
     rejectCar,
     getPendingApprovals,
     getAllBusinesses,
     getAllDrivers,
+    getAllBusinessDrivers,
     getAllCars,
     getAllUsers,
     getAllBookings,
@@ -57,12 +60,16 @@ adminRouter.post('/business/reject', protect, requireRole('super_admin'), reject
 adminRouter.post('/driver/approve', protect, requireRole('super_admin'), approveDriver);
 adminRouter.post('/driver/reject', protect, requireRole('super_admin'), rejectDriver);
 
+adminRouter.post('/business-driver/approve', protect, requireRole('super_admin'), approveBusinessDriver);
+adminRouter.post('/business-driver/reject', protect, requireRole('super_admin'), rejectBusinessDriver);
+
 adminRouter.post('/car/approve', protect, requireRole('super_admin'), approveCar);
 adminRouter.post('/car/reject', protect, requireRole('super_admin'), rejectCar);
 
 adminRouter.get('/pending-approvals', protect, requireRole('super_admin'), getPendingApprovals);
 adminRouter.get('/businesses', protect, requireRole('super_admin'), getAllBusinesses);
 adminRouter.get('/drivers', protect, requireRole('super_admin'), getAllDrivers);
+adminRouter.get('/business-drivers', protect, requireRole('super_admin'), getAllBusinessDrivers);
 adminRouter.get('/cars', protect, requireRole('super_admin'), getAllCars);
 adminRouter.get('/users', protect, requireRole('super_admin'), getAllUsers);
 adminRouter.get('/bookings', protect, requireRole('super_admin'), getAllBookings);

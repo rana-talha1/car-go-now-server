@@ -5,6 +5,7 @@ import {
     getDriverProfile, 
     registerIndependentDriver, 
     updateDriverProfile,
+    updateBankDetails,
     uploadFeePaymentProof,
     getDriverFees
 } from "../controllers/independentDriverController.js";
@@ -18,6 +19,7 @@ independentDriverRouter.post('/register-driver', registerIndependentDriver);
 independentDriverRouter.post('/add-driver', protect, addDriverToExistingUser);
 independentDriverRouter.get('/profile', protect, requireRole('independent_driver'), getDriverProfile);
 independentDriverRouter.put('/profile', protect, requireRole('independent_driver'), updateDriverProfile);
+independentDriverRouter.put('/bank-details', protect, requireRole('independent_driver'), updateBankDetails);
 independentDriverRouter.get('/listings', getDriverListings);
 independentDriverRouter.get('/dashboard', protect, requireRole('independent_driver'), getDriverDashboard);
 independentDriverRouter.get('/fees', protect, requireRole('independent_driver'), getDriverFees);

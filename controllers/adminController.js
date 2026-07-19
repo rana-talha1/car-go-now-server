@@ -2,6 +2,7 @@ import { generatePlatformFees } from "../jobs/generatePlatformFees.js";
 import PlatformFees from "../models/PlatformFees.js";
 import PlatformSettings from "../models/PlatformSettings.js";
 import Business from "../models/Business.js";
+import BusinessDriver from "../models/BusinessDriver.js";
 import IndependentDriver from "../models/IndependentDriver.js";
 import Attachment from "../models/Attachment.js";
 import User from "../models/User.js";
@@ -9,6 +10,11 @@ import Car from "../models/Car.js";
 import CarBooking from "../models/CarBooking.js";
 import DriverBooking from "../models/DriverBooking.js";
 import imagekit from "../configs/imageKit.js";
+import {
+    notifyLicenseApproved,
+    notifyLicenseRejected,
+    notifyPaymentVerified
+} from "../utils/notificationHelpers.js";
 import fs from "fs";
 
 const uploadToImageKit = async (filePath, fileName, folder) => {
@@ -259,6 +265,15 @@ export const verifyBookingPayment = async (req, res) => {
 
         booking.paymentStatus = "paid";
         await booking.save();
+        const recipient = bookingType === "car"
+            ? (await Business.findById(booking.business).select("owner"))?.owner
+            : (await IndependentDriver.findById(booking.independentDriver).select("user"))?.user;
+        await notifyPaymentVerified(
+            booking.user,
+            booking._id,
+            bookingType === "car" ? "car_booking" : "driver_booking",
+            recipient
+        );
 
         res.json({ success: true, message: "Booking payment verified", booking });
     } catch (error) {
@@ -282,8 +297,8 @@ export const verifyUserLicense = async (req, res) => {
 
         const licenses = await Attachment.find({ 
             entityType: "user", 
-            entityId: userId, 
-            category: "driving_license" 
+            entityId: userId.toString(),
+            category: "driver_license"
         });
 
         if (licenses.length === 0) {
@@ -291,7 +306,9 @@ export const verifyUserLicense = async (req, res) => {
         }
 
         user.isVerified = true;
+        user.verificationStatus = "approved";
         await user.save();
+        await notifyLicenseApproved(user._id);
 
         res.json({ success: true, message: "User license verified", user });
     } catch (error) {
@@ -314,7 +331,9 @@ export const rejectUserLicense = async (req, res) => {
         }
 
         user.isVerified = false;
+        user.verificationStatus = "rejected";
         await user.save();
+        await notifyLicenseRejected(user._id, reason);
 
         res.json({ success: true, message: "User license rejected", user, reason });
     } catch (error) {
@@ -423,6 +442,138 @@ export const rejectDriver = async (req, res) => {
     }
 };
 
+export const approveBusinessDriver = async (req, res) => {
+    try {
+        const { driverId } = req.body;
+
+        if (!driverId) {
+            return res.json({ success: false, message: "driverId is required" });
+        }
+
+        const license = await Attachment.findOne({
+            entityType: "business_driver",
+            entityId: driverId.toString(),
+            category: "driver_license"
+        });
+        if (!license) {
+            return res.json({ success: false, message: "No license found for this driver" });
+        }
+
+        const driver = await BusinessDriver.findByIdAndUpdate(
+            driverId,
+            { verification_status: "approved" },
+            { new: true }
+        );
+        if (!driver) {
+            return res.json({ success: false, message: "Business driver not found" });
+        }
+
+        const business = await Business.findById(driver.business).select("owner");
+        if (business) {
+            await notifyLicenseApproved(
+                business.owner,
+                "business_driver",
+                driver._id
+            );
+        }
+
+        res.json({ success: true, message: "Business driver approved", driver });
+    } catch (error) {
+        console.log(error.message);
+        res.json({ success: false, message: error.message });
+    }
+};
+
+export const rejectBusinessDriver = async (req, res) => {
+    try {
+        const { driverId, reason } = req.body;
+
+        if (!driverId || !reason?.trim()) {
+            return res.json({ success: false, message: "driverId and reason are required" });
+        }
+
+        const driver = await BusinessDriver.findByIdAndUpdate(
+            driverId,
+            { verification_status: "rejected" },
+            { new: true }
+        );
+        if (!driver) {
+            return res.json({ success: false, message: "Business driver not found" });
+        }
+
+        const business = await Business.findById(driver.business).select("owner");
+        if (business) {
+            await notifyLicenseRejected(
+                business.owner,
+                reason.trim(),
+                "business_driver",
+                driver._id
+            );
+        }
+
+        res.json({
+            success: true,
+            message: "Business driver rejected",
+            driver,
+            reason: reason.trim()
+        });
+    } catch (error) {
+        console.log(error.message);
+        res.json({ success: false, message: error.message });
+    }
+};
+
+export const getAllBusinessDrivers = async (req, res) => {
+    try {
+        const { verification_status, status, page = 1, limit = 20 } = req.query;
+        const filter = {};
+        if (verification_status) filter.verification_status = verification_status;
+        if (status) filter.status = status;
+
+        const pageNum = Math.max(1, parseInt(page));
+        const limitNum = Math.min(50, Math.max(1, parseInt(limit)));
+        const skip = (pageNum - 1) * limitNum;
+
+        const [drivers, total] = await Promise.all([
+            BusinessDriver.find(filter)
+                .populate("business", "name owner")
+                .populate("user", "name email")
+                .sort({ createdAt: -1 })
+                .skip(skip)
+                .limit(limitNum),
+            BusinessDriver.countDocuments(filter)
+        ]);
+
+        const ids = drivers.map(driver => driver._id.toString());
+        const licenses = await Attachment.find({
+            entityType: "business_driver",
+            entityId: { $in: ids },
+            category: "driver_license"
+        });
+        const licensesByDriver = licenses.reduce((groups, license) => {
+            (groups[license.entityId] ||= []).push(license);
+            return groups;
+        }, {});
+
+        res.json({
+            success: true,
+            drivers: drivers.map(driver => ({
+                ...driver.toObject(),
+                licenseDocuments: licensesByDriver[driver._id.toString()] || []
+            })),
+            pagination: {
+                total,
+                page: pageNum,
+                limit: limitNum,
+                totalPages: Math.ceil(total / limitNum)
+            }
+        });
+    } catch (error) {
+        console.log(error.message);
+        res.json({ success: false, message: error.message });
+    }
+};
+
 export const approveCar = async (req, res) => {
     try {
         const { carId } = req.body;
@@ -475,19 +626,28 @@ export const rejectCar = async (req, res) => {
 
 export const getPendingApprovals = async (req, res) => {
     try {
+        const pendingLicenseUserIds = await Attachment.distinct("entityId", {
+            entityType: "user",
+            category: "driver_license"
+        });
         const [
             pendingBusinesses,
             pendingDrivers,
+            pendingBusinessDrivers,
             pendingCars,
             pendingLicenses,
             pendingCarPayments,
             pendingDriverPayments,
             pendingFeePayments
         ] = await Promise.all([
-            Business.countDocuments({ status: "blocked" }),
+            Promise.resolve(0),
             IndependentDriver.countDocuments({ verification_status: "pending" }),
+            BusinessDriver.countDocuments({ verification_status: "pending" }),
             Car.countDocuments({ verification_status: "pending" }),
-            User.countDocuments({ isVerified: false }),
+            User.countDocuments({
+                _id: { $in: pendingLicenseUserIds },
+                verificationStatus: "pending"
+            }),
             CarBooking.countDocuments({ paymentStatus: "pending_verification" }),
             DriverBooking.countDocuments({ paymentStatus: "pending_verification" }),
             PlatformFees.countDocuments({ payment_status: "pending_verification" })
@@ -498,6 +658,7 @@ export const getPendingApprovals = async (req, res) => {
             pendingApprovals: {
                 businesses: pendingBusinesses,
                 drivers: pendingDrivers,
+                businessDrivers: pendingBusinessDrivers,
                 cars: pendingCars,
                 licenses: pendingLicenses,
                 bookingPayments: pendingCarPayments + pendingDriverPayments,
@@ -607,11 +768,11 @@ export const getAllCars = async (req, res) => {
 
 export const getAllUsers = async (req, res) => {
     try {
-        const { isVerified, activeRole, page = 1, limit = 20 } = req.query;
+        const { isVerified, currentRole, activeRole, page = 1, limit = 20 } = req.query;
 
         const filter = {};
         if (isVerified !== undefined) filter.isVerified = isVerified === "true";
-        if (activeRole) filter.activeRole = activeRole;
+        if (currentRole || activeRole) filter.currentRole = currentRole || activeRole;
 
         const pageNum = Math.max(1, parseInt(page));
         const limitNum = Math.min(50, Math.max(1, parseInt(limit)));
@@ -628,7 +789,10 @@ export const getAllUsers = async (req, res) => {
 
         res.json({
             success: true,
-            users,
+            users: users.map(user => ({
+                ...user.toObject(),
+                activeRole: user.currentRole
+            })),
             pagination: { total, page: pageNum, limit: limitNum, totalPages: Math.ceil(total / limitNum) }
         });
     } catch (error) {
@@ -654,6 +818,7 @@ export const getAllBookings = async (req, res) => {
                     .populate("user", "name email")
                     .populate("car", "brand model year")
                     .populate("business", "name")
+                    .populate("payment_proof", "url thumbnailUrl category")
                     .sort({ createdAt: -1 })
                     .skip(skip)
                     .limit(limitNum),
@@ -671,6 +836,7 @@ export const getAllBookings = async (req, res) => {
                 DriverBooking.find(filter)
                     .populate("user", "name email")
                     .populate("independentDriver", "name city")
+                    .populate("payment_proof", "url thumbnailUrl category")
                     .sort({ createdAt: -1 })
                     .skip(skip)
                     .limit(limitNum),
@@ -689,12 +855,14 @@ export const getAllBookings = async (req, res) => {
                     .populate("user", "name email")
                     .populate("car", "brand model year")
                     .populate("business", "name")
+                    .populate("payment_proof", "url thumbnailUrl category")
                     .sort({ createdAt: -1 })
                     .skip(skip)
                     .limit(limitNum),
                 DriverBooking.find(filter)
                     .populate("user", "name email")
                     .populate("independentDriver", "name city")
+                    .populate("payment_proof", "url thumbnailUrl category")
                     .sort({ createdAt: -1 })
                     .skip(skip)
                     .limit(limitNum)
@@ -725,56 +893,39 @@ export const getPendingLicenses = async (req, res) => {
         const pageNum = Math.max(1, parseInt(page));
         const limitNum = Math.min(50, Math.max(1, parseInt(limit)));
         const skip = (pageNum - 1) * limitNum;
-
-        const usersWithLicenses = await User.aggregate([
-            {
-                $match: { isVerified: false }
-            },
-            {
-                $lookup: {
-                    from: "attachments",
-                    let: { userId: "$_id" },
-                    pipeline: [
-                        {
-                            $match: {
-                                $expr: {
-                                    $and: [
-                                        { $eq: ["$entityType", "user"] },
-                                        { $eq: ["$entityId", "$$userId"] },
-                                        { $eq: ["$category", "driving_license"] }
-                                    ]
-                                }
-                            }
-                        }
-                    ],
-                    as: "licenses"
-                }
-            },
-            {
-                $match: { "licenses.0": { $exists: true } }
-            },
-            {
-                $project: {
-                    name: 1,
-                    email: 1,
-                    phone: 1,
-                    isVerified: 1,
-                    licenses: 1,
-                    createdAt: 1
-                }
-            },
-            { $sort: { createdAt: -1 } },
-            { $skip: skip },
-            { $limit: limitNum }
-        ]);
-
-        const total = await User.countDocuments({
-            isVerified: false
+        const userIds = await Attachment.distinct("entityId", {
+            entityType: "user",
+            category: "driver_license"
         });
+        const filter = {
+            _id: { $in: userIds },
+            verificationStatus: "pending"
+        };
+        const [users, total] = await Promise.all([
+            User.find(filter)
+                .select("name email isVerified verificationStatus createdAt")
+                .sort({ createdAt: -1 })
+                .skip(skip)
+                .limit(limitNum),
+            User.countDocuments(filter)
+        ]);
+        const pageUserIds = users.map(user => user._id.toString());
+        const licenses = await Attachment.find({
+            entityType: "user",
+            entityId: { $in: pageUserIds },
+            category: "driver_license"
+        });
+        const licensesByUser = licenses.reduce((groups, license) => {
+            (groups[license.entityId] ||= []).push(license);
+            return groups;
+        }, {});
 
         res.json({
             success: true,
-            users: usersWithLicenses,
+            users: users.map(user => ({
+                ...user.toObject(),
+                licenses: licensesByUser[user._id.toString()] || []
+            })),
             pagination: { total, page: pageNum, limit: limitNum, totalPages: Math.ceil(total / limitNum) }
         });
     } catch (error) {
@@ -789,6 +940,10 @@ export const getAdminDashboard = async (req, res) => {
         const currentDate = new Date();
         const currentMonth = new Date(currentDate.getFullYear(), currentDate.getMonth(), 1);
         const lastMonth = new Date(currentDate.getFullYear(), currentDate.getMonth() - 1, 1);
+        const pendingLicenseUserIds = await Attachment.distinct("entityId", {
+            entityType: "user",
+            category: "driver_license"
+        });
 
         const [
             totalUsers,
@@ -826,10 +981,14 @@ export const getAdminDashboard = async (req, res) => {
             CarBooking.countDocuments({ status: "completed" }),
             DriverBooking.countDocuments({ status: "completed" }),
             Promise.all([
-                Business.countDocuments({ status: "blocked" }),
+                Promise.resolve(0),
                 IndependentDriver.countDocuments({ verification_status: "pending" }),
+                BusinessDriver.countDocuments({ verification_status: "pending" }),
                 Car.countDocuments({ verification_status: "pending" }),
-                User.countDocuments({ isVerified: false }),
+                User.countDocuments({
+                    _id: { $in: pendingLicenseUserIds },
+                    verificationStatus: "pending"
+                }),
                 CarBooking.countDocuments({ paymentStatus: "pending_verification" }),
                 DriverBooking.countDocuments({ paymentStatus: "pending_verification" }),
                 PlatformFees.countDocuments({ payment_status: "pending_verification" })
@@ -856,7 +1015,7 @@ export const getAdminDashboard = async (req, res) => {
                 { $match: { status: "completed", completedAt: { $gte: lastMonth, $lt: currentMonth } } },
                 { $group: { _id: null, total: { $sum: "$price" } } }
             ]),
-            User.find().select("name email activeRole createdAt").sort({ createdAt: -1 }).limit(5),
+            User.find().select("name email currentRole createdAt").sort({ createdAt: -1 }).limit(5),
             Business.find().populate("owner", "name email").sort({ createdAt: -1 }).limit(5),
             IndependentDriver.find().populate("user", "name email").sort({ createdAt: -1 }).limit(5),
             CarBooking.find()
@@ -870,6 +1029,7 @@ export const getAdminDashboard = async (req, res) => {
         const [
             pendingBusinesses,
             pendingDrivers,
+            pendingBusinessDrivers,
             pendingCars,
             pendingLicenses,
             pendingCarPayments,
@@ -926,11 +1086,12 @@ export const getAdminDashboard = async (req, res) => {
                 pendingApprovals: {
                     businesses: pendingBusinesses,
                     drivers: pendingDrivers,
+                    businessDrivers: pendingBusinessDrivers,
                     cars: pendingCars,
                     licenses: pendingLicenses,
                     bookingPayments: pendingCarPayments + pendingDriverPayments,
                     feePayments: pendingFeePayments,
-                    total: pendingBusinesses + pendingDrivers + pendingCars + pendingLicenses + 
+                    total: pendingBusinesses + pendingDrivers + pendingBusinessDrivers + pendingCars + pendingLicenses +
                            pendingCarPayments + pendingDriverPayments + pendingFeePayments
                 },
                 revenue: {
@@ -962,7 +1123,10 @@ export const getAdminDashboard = async (req, res) => {
                     }
                 },
                 recent: {
-                    users: recentUsers,
+                    users: recentUsers.map(user => ({
+                        ...user.toObject(),
+                        activeRole: user.currentRole
+                    })),
                     businesses: recentBusinesses,
                     drivers: recentDrivers,
                     bookings: recentBookings

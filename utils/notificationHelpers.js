@@ -6,7 +6,7 @@ export const notifyBookingConfirmed = async (booking, entityType, carOrDriver) =
         : carOrDriver.name;
 
     await createNotification({
-        userId: booking.user,
+        userId: booking.user?._id || booking.user,
         title: "Booking Confirmed",
         body: `Your booking for ${entityName} has been confirmed`,
         type: "booking_confirmed",
@@ -21,7 +21,7 @@ export const notifyBookingRejected = async (booking, entityType, carOrDriver, re
         : carOrDriver.name;
 
     await createNotification({
-        userId: booking.user,
+        userId: booking.user?._id || booking.user,
         title: "Booking Rejected",
         body: `Your booking for ${entityName} was rejected. Reason: ${reason}`,
         type: "booking_rejected",
@@ -30,7 +30,7 @@ export const notifyBookingRejected = async (booking, entityType, carOrDriver, re
     });
 };
 
-export const notifyBookingRequestReceived = async (ownerId, entityType, customerName, carOrDriver) => {
+export const notifyBookingRequestReceived = async (ownerId, bookingId, entityType, customerName, carOrDriver) => {
     const entityName = entityType === "car_booking" 
         ? `${carOrDriver.brand} ${carOrDriver.model}`
         : "your services";
@@ -41,7 +41,7 @@ export const notifyBookingRequestReceived = async (ownerId, entityType, customer
         body: `${customerName} has requested to book ${entityName}`,
         type: "booking_request_received",
         entityType,
-        entityId: ownerId.toString()
+        entityId: bookingId.toString()
     });
 };
 
@@ -56,7 +56,7 @@ export const notifyPaymentProofReceived = async (ownerId, bookingId, entityType,
     });
 };
 
-export const notifyPaymentVerified = async (customerId, bookingId, entityType) => {
+export const notifyPaymentVerified = async (customerId, bookingId, entityType, recipientId = null) => {
     await createNotification({
         userId: customerId,
         title: "Payment Verified",
@@ -65,6 +65,17 @@ export const notifyPaymentVerified = async (customerId, bookingId, entityType) =
         entityType,
         entityId: bookingId.toString()
     });
+
+    if (recipientId) {
+        await createNotification({
+            userId: recipientId,
+            title: "Booking Payment Verified",
+            body: "The customer's prepaid booking payment has been verified",
+            type: "payment_verified",
+            entityType,
+            entityId: bookingId.toString()
+        });
+    }
 };
 
 export const notifyDriverAssigned = async (customerId, bookingId, driverName) => {
@@ -122,25 +133,25 @@ export const notifyAccountUnblocked = async (userId, accountType) => {
     });
 };
 
-export const notifyLicenseApproved = async (userId) => {
+export const notifyLicenseApproved = async (userId, entityType = "user", entityId = userId) => {
     await createNotification({
         userId,
         title: "License Approved",
         body: "Your driving license has been verified and approved",
         type: "license_approved",
-        entityType: "user",
-        entityId: userId.toString()
+        entityType,
+        entityId: entityId.toString()
     });
 };
 
-export const notifyLicenseRejected = async (userId, reason) => {
+export const notifyLicenseRejected = async (userId, reason, entityType = "user", entityId = userId) => {
     await createNotification({
         userId,
         title: "License Rejected",
         body: `Your driving license was rejected. Reason: ${reason}`,
         type: "license_rejected",
-        entityType: "user",
-        entityId: userId.toString()
+        entityType,
+        entityId: entityId.toString()
     });
 };
 

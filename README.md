@@ -107,7 +107,7 @@ npm run seed
 
 ## 📊 Statistics
 
-- **Total Endpoints:** 94
+- **Total Endpoints:** 98
 - **Controllers:** 13
 - **Models:** 13
 - **Routes:** 9

@@ -66,6 +66,10 @@ const carBookingSchema = new mongoose.Schema({
         ref: 'Attachment', 
         default: null 
     },
+    paymentProofExpiresAt: {
+        type: Date,
+        default: null
+    },
     confirmedAt: { 
         type: Date, 
         default: null 
@@ -91,6 +95,7 @@ carBookingSchema.index({ business: 1 });
 carBookingSchema.index({ businessDriver: 1 });
 carBookingSchema.index({ status: 1 });
 carBookingSchema.index({ pickupDate: 1, returnDate: 1 });
+carBookingSchema.index({ status: 1, paymentProofExpiresAt: 1 });
 
 const CarBooking = mongoose.model('CarBooking', carBookingSchema);
 
