@@ -5,6 +5,18 @@ import Business from "../models/Business.js";
 import IndependentDriver from "../models/IndependentDriver.js";
 import Attachment from "../models/Attachment.js";
 import imagekit from "../configs/imageKit.js";
+import {
+    PAYMENT_PROOF_TTL_MS,
+    acquireBookingLock,
+    expireStalePaymentProofBookings,
+    getActivePaymentProofFilter,
+    getPaymentProofExpiry,
+    releaseBookingLock
+} from "../utils/bookingAvailability.js";
+import {
+    notifyBookingRequestReceived,
+    notifyPaymentProofReceived
+} from "../utils/notificationHelpers.js";
 import fs from "fs";
 
 const uploadToImageKit = async (filePath, fileName, folder) => {
@@ -93,50 +105,68 @@ export const createCarBooking = async (req, res) => {
             });
         }
 
-        const overlap = await hasDateOverlap(carId, pickupDate, returnDate);
-        if (overlap) {
-            return res.json({ success: false, message: "Car is already booked for the selected dates" });
+        const lock = await acquireBookingLock(Car, carId);
+        if (!lock) {
+            return res.json({ success: false, message: "Another booking is being processed for this car. Please try again." });
         }
 
-        const days = Math.ceil((returnD - pickup) / (1000 * 60 * 60 * 24));
-        const price = car.pricePerDay * days;
+        try {
+            await expireStalePaymentProofBookings(CarBooking, { car: carId });
 
-        const bookingStatus = paymentMethod === "prepaid" ? "awaiting_payment_proof" : "pending";
-        const paymentStatus = paymentMethod === "prepaid" ? "awaiting_proof" : "unpaid";
+            const overlap = await hasDateOverlap(carId, pickupDate, returnDate);
+            if (overlap) {
+                return res.json({ success: false, message: "Car is already booked for the selected dates" });
+            }
 
-        const booking = await CarBooking.create({
-            car: car._id,
-            user: _id,
-            business: business._id,
-            withDriver: Boolean(withDriver),
-            pickupDate: pickup,
-            returnDate: returnD,
-            pickupTime,
-            status: bookingStatus,
-            price,
-            description: description || "",
-            paymentMethod,
-            paymentStatus
-        });
+            const days = Math.ceil((returnD - pickup) / (1000 * 60 * 60 * 24));
+            const price = car.pricePerDay * days;
+            const isPrepaid = paymentMethod === "prepaid";
 
-        const response = {
-            success: true,
-            message: paymentMethod === "prepaid"
-                ? "Booking created. Please transfer the amount and upload your payment screenshot."
-                : "Booking created. Awaiting owner confirmation.",
-            booking
-        };
+            const booking = await CarBooking.create({
+                car: car._id,
+                user: _id,
+                business: business._id,
+                withDriver: Boolean(withDriver),
+                pickupDate: pickup,
+                returnDate: returnD,
+                pickupTime,
+                status: isPrepaid ? "awaiting_payment_proof" : "pending",
+                price,
+                description: description || "",
+                paymentMethod,
+                paymentStatus: isPrepaid ? "awaiting_proof" : "unpaid",
+                paymentProofExpiresAt: isPrepaid ? getPaymentProofExpiry() : null
+            });
 
-        if (paymentMethod === "prepaid") {
-            response.paymentDetails = {
-                amount: price,
-                bank_name: business.bank_name,
-                account_number: business.account_number,
-                account_name: business.account_name
+            await notifyBookingRequestReceived(
+                business.owner,
+                booking._id,
+                "car_booking",
+                req.user.name,
+                car
+            );
+
+            const response = {
+                success: true,
+                message: isPrepaid
+                    ? "Booking created. Please transfer the amount and upload your payment screenshot."
+                    : "Booking created. Awaiting owner confirmation.",
+                booking
             };
-        }
 
-        res.json(response);
+            if (isPrepaid) {
+                response.paymentDetails = {
+                    amount: price,
+                    bank_name: business.bank_name,
+                    account_number: business.account_number,
+                    account_name: business.account_name
+                };
+            }
+
+            return res.json(response);
+        } finally {
+            await releaseBookingLock(Car, carId, lock.token);
+        }
     } catch (error) {
         console.log(error.message);
         res.json({ success: false, message: error.message });
@@ -168,6 +198,15 @@ export const uploadPaymentProof = async (req, res) => {
             });
         }
 
+        const now = new Date();
+        const expiresAt = booking.paymentProofExpiresAt ||
+            new Date(booking.createdAt.getTime() + PAYMENT_PROOF_TTL_MS);
+        if (expiresAt <= now) {
+            booking.status = "cancelled";
+            await booking.save();
+            return res.json({ success: false, message: "Payment proof upload window expired. Please create a new booking." });
+        }
+
         const ikResponse = await uploadToImageKit(
             req.file.path,
             req.file.originalname,
@@ -186,10 +225,39 @@ export const uploadPaymentProof = async (req, res) => {
             format: ikResponse.fileType || null
         });
 
-        booking.payment_proof = attachment._id;
-        booking.status = "pending";
-        booking.paymentStatus = "pending_verification";
-        await booking.save();
+        const updatedBooking = await CarBooking.findOneAndUpdate(
+            {
+                _id: booking._id,
+                user: _id,
+                status: "awaiting_payment_proof",
+                ...getActivePaymentProofFilter()
+            },
+            {
+                $set: {
+                    payment_proof: attachment._id,
+                    status: "pending",
+                    paymentStatus: "pending_verification",
+                    paymentProofExpiresAt: null
+                }
+            },
+            { new: true }
+        );
+
+        if (!updatedBooking) {
+            await imagekit.deleteFile(attachment.fileId);
+            await Attachment.findByIdAndDelete(attachment._id);
+            return res.json({ success: false, message: "Payment proof upload window expired. Please create a new booking." });
+        }
+
+        const business = await Business.findById(updatedBooking.business).select("owner");
+        if (business) {
+            await notifyPaymentProofReceived(
+                business.owner,
+                updatedBooking._id,
+                "car_booking",
+                req.user.name
+            );
+        }
 
         res.json({
             success: true,
@@ -318,53 +386,71 @@ export const createDriverBooking = async (req, res) => {
             });
         }
 
-        const overlap = await DriverBooking.findOne({
-            independentDriver: driverId,
-            status: { $nin: ["rejected", "cancelled"] },
-            startDate: { $lte: end },
-            endDate: { $gte: start }
-        });
-
-        if (overlap) {
-            return res.json({ success: false, message: "Driver is already booked for the selected dates" });
+        const lock = await acquireBookingLock(IndependentDriver, driverId);
+        if (!lock) {
+            return res.json({ success: false, message: "Another booking is being processed for this driver. Please try again." });
         }
 
-        const days = Math.ceil((end - start) / (1000 * 60 * 60 * 24));
-        const price = driver.pricePerDay * days;
+        try {
+            await expireStalePaymentProofBookings(DriverBooking, { independentDriver: driverId });
 
-        const bookingStatus = paymentMethod === "prepaid" ? "awaiting_payment_proof" : "pending";
-        const paymentStatus = paymentMethod === "prepaid" ? "awaiting_proof" : "unpaid";
+            const overlap = await DriverBooking.findOne({
+                independentDriver: driverId,
+                status: { $nin: ["rejected", "cancelled"] },
+                startDate: { $lte: end },
+                endDate: { $gte: start }
+            });
 
-        const booking = await DriverBooking.create({
-            independentDriver: driver._id,
-            user: _id,
-            startDate: start,
-            endDate: end,
-            status: bookingStatus,
-            price,
-            description: description || "",
-            paymentMethod,
-            paymentStatus
-        });
+            if (overlap) {
+                return res.json({ success: false, message: "Driver is already booked for the selected dates" });
+            }
 
-        const response = {
-            success: true,
-            message: paymentMethod === "prepaid"
-                ? "Booking created. Please transfer the amount and upload your payment screenshot."
-                : "Booking created. Awaiting driver confirmation.",
-            booking
-        };
+            const days = Math.ceil((end - start) / (1000 * 60 * 60 * 24));
+            const price = driver.pricePerDay * days;
+            const isPrepaid = paymentMethod === "prepaid";
 
-        if (paymentMethod === "prepaid") {
-            response.paymentDetails = {
-                amount: price,
-                bank_name: driver.bank_name,
-                account_number: driver.account_number,
-                account_name: driver.account_name
+            const booking = await DriverBooking.create({
+                independentDriver: driver._id,
+                user: _id,
+                startDate: start,
+                endDate: end,
+                status: isPrepaid ? "awaiting_payment_proof" : "pending",
+                price,
+                description: description || "",
+                paymentMethod,
+                paymentStatus: isPrepaid ? "awaiting_proof" : "unpaid",
+                paymentProofExpiresAt: isPrepaid ? getPaymentProofExpiry() : null
+            });
+
+            await notifyBookingRequestReceived(
+                driver.user,
+                booking._id,
+                "driver_booking",
+                req.user.name,
+                driver
+            );
+
+            const response = {
+                success: true,
+                message: isPrepaid
+                    ? "Booking created. Please transfer the amount and upload your payment screenshot."
+                    : "Booking created. Awaiting driver confirmation.",
+                booking
             };
-        }
 
-        res.json(response);
+            if (isPrepaid) {
+                response.paymentDetails = {
+                    amount: price,
+                    bank_name: driver.bank_name,
+                    account_number: driver.account_number,
+                    account_name: driver.account_name
+                };
+            }
+
+            return res.json(response);
+        } finally {
+            await releaseBookingLock(IndependentDriver, driverId, lock.token);
+        }
     } catch (error) {
         console.log(error.message);
         res.json({ success: false, message: error.message });
@@ -393,6 +479,15 @@ export const uploadDriverBookingPaymentProof = async (req, res) => {
             return res.json({ success: false, message: "Payment proof is not required for this booking" });
         }
 
+        const now = new Date();
+        const expiresAt = booking.paymentProofExpiresAt ||
+            new Date(booking.createdAt.getTime() + PAYMENT_PROOF_TTL_MS);
+        if (expiresAt <= now) {
+            booking.status = "cancelled";
+            await booking.save();
+            return res.json({ success: false, message: "Payment proof upload window expired. Please create a new booking." });
+        }
+
         const ikResponse = await uploadToImageKit(
             req.file.path,
             req.file.originalname,
@@ -411,10 +506,39 @@ export const uploadDriverBookingPaymentProof = async (req, res) => {
             format: ikResponse.fileType || null
         });
 
-        booking.payment_proof = attachment._id;
-        booking.status = "pending";
-        booking.paymentStatus = "pending_verification";
-        await booking.save();
+        const updatedBooking = await DriverBooking.findOneAndUpdate(
+            {
+                _id: booking._id,
+                user: _id,
+                status: "awaiting_payment_proof",
+                ...getActivePaymentProofFilter()
+            },
+            {
+                $set: {
+                    payment_proof: attachment._id,
+                    status: "pending",
+                    paymentStatus: "pending_verification",
+                    paymentProofExpiresAt: null
+                }
+            },
+            { new: true }
+        );
+
+        if (!updatedBooking) {
+            await imagekit.deleteFile(attachment.fileId);
+            await Attachment.findByIdAndDelete(attachment._id);
+            return res.json({ success: false, message: "Payment proof upload window expired. Please create a new booking." });
+        }
+
+        const independentDriver = await IndependentDriver.findById(updatedBooking.independentDriver).select("user");
+        if (independentDriver) {
+            await notifyPaymentProofReceived(
+                independentDriver.user,
+                updatedBooking._id,
+                "driver_booking",
+                req.user.name
+            );
+        }
 
         res.json({
             success: true,

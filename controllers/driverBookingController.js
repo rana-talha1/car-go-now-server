@@ -1,5 +1,9 @@
 import DriverBooking from "../models/DriverBooking.js";
 import IndependentDriver from "../models/IndependentDriver.js";
+import {
+    notifyBookingConfirmed,
+    notifyBookingRejected
+} from "../utils/notificationHelpers.js";
 
 export const getDriverBookings = async (req, res) => {
     try {
@@ -105,6 +109,7 @@ export const confirmDriverBooking = async (req, res) => {
         booking.status = "confirmed";
         booking.confirmedAt = new Date();
         await booking.save();
+        await notifyBookingConfirmed(booking, "driver_booking", driver);
 
         res.json({ success: true, message: "Booking confirmed", booking });
     } catch (error) {
@@ -146,6 +151,7 @@ export const rejectDriverBooking = async (req, res) => {
         booking.status = "rejected";
         booking.description = reason.trim();
         await booking.save();
+        await notifyBookingRejected(booking, "driver_booking", driver, reason.trim());
 
         res.json({ success: true, message: "Booking rejected", booking });
     } catch (error) {

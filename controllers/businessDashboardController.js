@@ -31,7 +31,7 @@ export const getBusinessDashboard = async (req, res) => {
             Car.countDocuments({ business: businessId, verification_status: "rejected" }),
             BusinessDriver.countDocuments({ business: businessId }),
             BusinessDriver.countDocuments({ business: businessId, status: "active", verification_status: "approved" }),
-            CarBooking.find({ business: businessId }).select("status price paymentStatus createdAt"),
+            CarBooking.find({ business: businessId }).select("status price paymentStatus createdAt completedAt"),
             PlatformFees.find({ business: businessId }).sort({ createdAt: -1 })
         ]);
 
@@ -55,7 +55,7 @@ export const getBusinessDashboard = async (req, res) => {
         const now = new Date();
         const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
         const monthlyRevenue = allBookings
-            .filter(b => b.status === "completed" && b.createdAt >= startOfMonth)
+            .filter(b => b.status === "completed" && b.completedAt >= startOfMonth)
             .reduce((sum, b) => sum + b.price, 0);
 
         const recentBookings = await CarBooking.find({ business: businessId })

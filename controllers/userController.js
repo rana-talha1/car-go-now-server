@@ -127,7 +127,10 @@ export const uploadDrivingLicense = async (req, res) => {
             uploadedAttachments.push(attachment);
         }
 
-        await User.findByIdAndUpdate(_id, { verificationStatus: "pending" });
+        await User.findByIdAndUpdate(_id, {
+            isVerified: false,
+            verificationStatus: "pending"
+        });
 
         res.json({
             success: true,

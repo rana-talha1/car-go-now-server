@@ -1,6 +1,11 @@
 import CarBooking from "../models/CarBooking.js";
 import Business from "../models/Business.js";
 import BusinessDriver from "../models/BusinessDriver.js";
+import {
+    notifyBookingConfirmed,
+    notifyBookingRejected,
+    notifyDriverAssigned
+} from "../utils/notificationHelpers.js";
 
 export const getBusinessBookings = async (req, res) => {
     try {
@@ -143,6 +148,15 @@ export const confirmBooking = async (req, res) => {
             { path: "businessDriver", select: "name phone isOwnerSelf" }
         ]);
 
+        await notifyBookingConfirmed(populated, "car_booking", populated.car);
+        if (populated.businessDriver) {
+            await notifyDriverAssigned(
+                populated.user._id,
+                populated._id,
+                populated.businessDriver.name
+            );
+        }
+
         res.json({
             success: true,
             message: "Booking confirmed successfully",
@@ -187,6 +201,8 @@ export const rejectBooking = async (req, res) => {
         booking.status = "rejected";
         booking.description = reason.trim();
         await booking.save();
+        await booking.populate("car", "brand model");
+        await notifyBookingRejected(booking, "car_booking", booking.car, reason.trim());
 
         res.json({
             success: true,

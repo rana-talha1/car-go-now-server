@@ -199,6 +199,39 @@ export const updateDriverProfile = async (req, res) => {
     }
 };
 
+export const updateBankDetails = async (req, res) => {
+    try {
+        const { _id } = req.user;
+        const { bank_name, account_number, account_name } = req.body;
+
+        if (![bank_name, account_number, account_name].every(value => value?.trim())) {
+            return res.json({ success: false, message: "Fill all bank detail fields" });
+        }
+
+        const driver = await IndependentDriver.findOneAndUpdate(
+            { user: _id },
+            {
+                bank_name: bank_name.trim(),
+                account_number: account_number.trim(),
+                account_name: account_name.trim()
+            },
+            { new: true }
+        );
+        if (!driver) {
+            return res.json({ success: false, message: "Driver profile not found" });
+        }
+
+        res.json({
+            success: true,
+            message: "Bank details updated successfully",
+            driver
+        });
+    } catch (error) {
+        console.log(error.message);
+        res.json({ success: false, message: error.message });
+    }
+};
+
 export const getDriverListings = async (req, res) => {
     try {
         const {

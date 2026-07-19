@@ -14,7 +14,7 @@ export const getDriverDashboard = async (req, res) => {
         const driverId = driver._id;
 
         const [allBookings, platformFees] = await Promise.all([
-            DriverBooking.find({ independentDriver: driverId }).select("status price createdAt"),
+            DriverBooking.find({ independentDriver: driverId }).select("status price createdAt completedAt"),
             PlatformFees.find({ independentDriver: driverId }).sort({ createdAt: -1 })
         ]);
 
@@ -38,7 +38,7 @@ export const getDriverDashboard = async (req, res) => {
         const now = new Date();
         const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
         const monthlyRevenue = allBookings
-            .filter(b => b.status === "completed" && b.createdAt >= startOfMonth)
+            .filter(b => b.status === "completed" && b.completedAt >= startOfMonth)
             .reduce((sum, b) => sum + b.price, 0);
 
         const recentBookings = await DriverBooking.find({ independentDriver: driverId })
