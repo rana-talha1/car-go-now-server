@@ -421,6 +421,7 @@ export const getCarListings = async (req, res) => {
             category,
             fuel_type,
             transmission,
+            search,
             seating_capacity,
             minPrice,
             maxPrice,
@@ -443,6 +444,17 @@ export const getCarListings = async (req, res) => {
         if (category) filter.category = { $regex: category, $options: "i" };
         if (fuel_type) filter.fuel_type = { $regex: fuel_type, $options: "i" };
         if (transmission) filter.transmission = { $regex: transmission, $options: "i" };
+        if (search) {
+            const term = String(search)
+                .trim()
+                .slice(0, 100)
+                .replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+            if (term) {
+                filter.$or = ["brand", "model", "category", "transmission"].map(
+                    (field) => ({ [field]: { $regex: term, $options: "i" } })
+                );
+            }
+        }
         if (seating_capacity) filter.seating_capacity = Number(seating_capacity);
 
         if (minPrice || maxPrice) {
