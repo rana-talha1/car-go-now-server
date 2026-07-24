@@ -4,12 +4,16 @@ import Car from "../models/Car.js";
 import Business from "../models/Business.js";
 import IndependentDriver from "../models/IndependentDriver.js";
 import Attachment from "../models/Attachment.js";
+import Review from "../models/Review.js";
 import imagekit from "../configs/imageKit.js";
+import mongoose from "mongoose";
 import {
     PAYMENT_PROOF_TTL_MS,
     acquireBookingLock,
     expireStalePaymentProofBookings,
     getActivePaymentProofFilter,
+    getBookingAvailabilityFilter,
+    getBookingOverlapFilter,
     getPaymentProofExpiry,
     releaseBookingLock
 } from "../utils/bookingAvailability.js";
@@ -32,13 +36,141 @@ const uploadToImageKit = async (filePath, fileName, folder) => {
 const hasDateOverlap = async (carId, pickupDate, returnDate, excludeBookingId = null) => {
     const filter = {
         car: carId,
-        status: { $nin: ["rejected", "cancelled"] },
-        pickupDate: { $lte: new Date(returnDate) },
-        returnDate: { $gte: new Date(pickupDate) }
+        ...getBookingOverlapFilter({
+            startField: "pickupDate",
+            endField: "returnDate",
+            start: pickupDate,
+            end: returnDate
+        })
     };
     if (excludeBookingId) filter._id = { $ne: excludeBookingId };
     const conflict = await CarBooking.findOne(filter);
     return !!conflict;
+};
+
+const withCustomerBookingState = async (bookings, userId, bookingType) => {
+    if (!bookings.length) return [];
+    const reviewedIds = await Review.distinct("booking", {
+        booking: { $in: bookings.map(booking => booking._id) },
+        bookingType,
+        user: userId
+    });
+    const reviewed = new Set(reviewedIds.map(String));
+
+    return bookings.map(document => {
+        const booking = document.toObject();
+        return {
+            ...booking,
+            rejectionReason:
+                booking.rejectionReason ||
+                (booking.status === "rejected" ? booking.description : ""),
+            reviewed: reviewed.has(String(booking._id))
+        };
+    });
+};
+
+const getAvailability = async ({
+    Model,
+    scope,
+    startField,
+    endField,
+    from
+}) => {
+    const fromDate = from ? new Date(from) : new Date();
+    if (Number.isNaN(fromDate.getTime())) {
+        return { error: "Invalid from date" };
+    }
+    fromDate.setUTCHours(0, 0, 0, 0);
+
+    const bookings = await Model.find({
+        ...scope,
+        ...getBookingAvailabilityFilter({
+            startField,
+            endField,
+            start: fromDate,
+            now: new Date()
+        })
+    })
+        .select(`${startField} ${endField}`)
+        .sort({ [startField]: 1 });
+
+    return {
+        from: fromDate.toISOString().slice(0, 10),
+        inclusive: true,
+        unavailableRanges: bookings.map(booking => ({
+            startDate: booking[startField].toISOString().slice(0, 10),
+            endDate: booking[endField].toISOString().slice(0, 10)
+        }))
+    };
+};
+
+export const getCarAvailability = async (req, res) => {
+    try {
+        const { carId } = req.params;
+        if (!mongoose.isValidObjectId(carId)) {
+            return res.json({ success: false, message: "Invalid car ID" });
+        }
+
+        const car = await Car.findOne({
+            _id: carId,
+            verification_status: "approved",
+            isAvailable: true
+        })
+            .select("business")
+            .populate({ path: "business", match: { status: "active" }, select: "_id" });
+        if (!car?.business) {
+            return res.json({ success: false, message: "Car not found or unavailable" });
+        }
+
+        const availability = await getAvailability({
+            Model: CarBooking,
+            scope: { car: carId },
+            startField: "pickupDate",
+            endField: "returnDate",
+            from: req.query.from
+        });
+        if (availability.error) {
+            return res.json({ success: false, message: availability.error });
+        }
+        res.json({ success: true, ...availability });
+    } catch (error) {
+        console.log(error.message);
+        res.json({ success: false, message: error.message });
+    }
+};
+
+export const getDriverAvailability = async (req, res) => {
+    try {
+        const { driverId } = req.params;
+        if (!mongoose.isValidObjectId(driverId)) {
+            return res.json({ success: false, message: "Invalid driver ID" });
+        }
+
+        const driver = await IndependentDriver.exists({
+            _id: driverId,
+            verification_status: "approved",
+            status: "active",
+            isActive: true
+        });
+        if (!driver) {
+            return res.json({ success: false, message: "Driver not found or unavailable" });
+        }
+
+        const availability = await getAvailability({
+            Model: DriverBooking,
+            scope: { independentDriver: driverId },
+            startField: "startDate",
+            endField: "endDate",
+            from: req.query.from
+        });
+        if (availability.error) {
+            return res.json({ success: false, message: availability.error });
+        }
+        res.json({ success: true, ...availability });
+    } catch (error) {
+        console.log(error.message);
+        res.json({ success: false, message: error.message });
+    }
 };
 
 export const createCarBooking = async (req, res) => {
@@ -293,10 +425,11 @@ export const getUserBookings = async (req, res) => {
                 .limit(limitNum),
             CarBooking.countDocuments(filter)
         ]);
+        const customerBookings = await withCustomerBookingState(bookings, _id, "car");
 
         res.json({
             success: true,
-            bookings,
+            bookings: customerBookings,
             pagination: {
                 total,
                 page: pageNum,
@@ -396,9 +529,12 @@ export const createDriverBooking = async (req, res) => {
 
             const overlap = await DriverBooking.findOne({
                 independentDriver: driverId,
-                status: { $nin: ["rejected", "cancelled"] },
-                startDate: { $lte: end },
-                endDate: { $gte: start }
+                ...getBookingOverlapFilter({
+                    startField: "startDate",
+                    endField: "endDate",
+                    start,
+                    end
+                })
             });
 
             if (overlap) {
@@ -572,10 +708,11 @@ export const getUserDriverBookings = async (req, res) => {
                 .limit(limitNum),
             DriverBooking.countDocuments(filter)
         ]);
+        const customerBookings = await withCustomerBookingState(bookings, _id, "driver");
 
         res.json({
             success: true,
-            bookings,
+            bookings: customerBookings,
             pagination: { total, page: pageNum, limit: limitNum, totalPages: Math.ceil(total / limitNum) }
         });
     } catch (error) {
@@ -631,7 +768,8 @@ export const getCarBookingById = async (req, res) => {
             return res.json({ success: false, message: "Booking not found" });
         }
 
-        res.json({ success: true, booking });
+        const [customerBooking] = await withCustomerBookingState([booking], _id, "car");
+        res.json({ success: true, booking: customerBooking });
     } catch (error) {
         console.log(error.message);
         res.json({ success: false, message: error.message });
@@ -651,7 +789,8 @@ export const getDriverBookingById = async (req, res) => {
             return res.json({ success: false, message: "Booking not found" });
         }
 
-        res.json({ success: true, booking });
+        const [customerBooking] = await withCustomerBookingState([booking], _id, "driver");
+        res.json({ success: true, booking: customerBooking });
     } catch (error) {
         console.log(error.message);
         res.json({ success: false, message: error.message });

@@ -59,7 +59,10 @@ reviewSchema.pre('save', function(next) {
 });
 
 // Index for faster queries
-reviewSchema.index({ booking: 1 });
+reviewSchema.index(
+    { booking: 1, bookingType: 1, user: 1 },
+    { unique: true }
+);
 reviewSchema.index({ bookingType: 1 });
 reviewSchema.index({ user: 1 });
 reviewSchema.index({ car: 1 });

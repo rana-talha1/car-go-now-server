@@ -199,7 +199,7 @@ export const rejectBooking = async (req, res) => {
         }
 
         booking.status = "rejected";
-        booking.description = reason.trim();
+        booking.rejectionReason = reason.trim();
         await booking.save();
         await booking.populate("car", "brand model");
         await notifyBookingRejected(booking, "car_booking", booking.car, reason.trim());

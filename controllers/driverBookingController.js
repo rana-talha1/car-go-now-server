@@ -149,7 +149,7 @@ export const rejectDriverBooking = async (req, res) => {
         }
 
         booking.status = "rejected";
-        booking.description = reason.trim();
+        booking.rejectionReason = reason.trim();
         await booking.save();
         await notifyBookingRejected(booking, "driver_booking", driver, reason.trim());
 

@@ -51,6 +51,10 @@ const carBookingSchema = new mongoose.Schema({
         type: String, 
         default: '' 
     },
+    rejectionReason: {
+        type: String,
+        default: ""
+    },
     paymentMethod: { 
         type: String, 
         enum: ["cash", "prepaid"], 

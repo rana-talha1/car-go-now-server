@@ -48,6 +48,9 @@ export const reviewCarBooking = async (req, res) => {
         res.json({ success: true, message: "Review submitted successfully", review });
     } catch (error) {
         console.log(error.message);
+        if (error.code === 11000) {
+            return res.json({ success: false, message: "You have already reviewed this booking" });
+        }
         res.json({ success: false, message: error.message });
     }
 };
@@ -91,6 +94,9 @@ export const reviewDriverBooking = async (req, res) => {
         res.json({ success: true, message: "Review submitted successfully", review });
     } catch (error) {
         console.log(error.message);
+        if (error.code === 11000) {
+            return res.json({ success: false, message: "You have already reviewed this booking" });
+        }
         res.json({ success: false, message: error.message });
     }
 };

@@ -7,11 +7,13 @@ import {
     getUserBookings,
     cancelBooking,
     getCarBookingById,
+    getCarAvailability,
     createDriverBooking,
     uploadDriverBookingPaymentProof,
     getUserDriverBookings,
     cancelDriverBooking,
-    getDriverBookingById
+    getDriverBookingById,
+    getDriverAvailability
 } from "../controllers/userBookingController.js";
 import {
     getBusinessBookings,
@@ -31,12 +33,14 @@ import {
 
 const bookingRouter = express.Router();
 
+bookingRouter.get('/car/:carId/availability', getCarAvailability);
 bookingRouter.post('/car/create', protect, requireRole('customer'), createCarBooking);
 bookingRouter.post('/car/upload-payment-proof', protect, requireRole('customer'), upload.single('proof'), uploadPaymentProof);
 bookingRouter.get('/car/my-bookings', protect, requireRole('customer'), getUserBookings);
 bookingRouter.get('/car/:bookingId', protect, requireRole('customer'), getCarBookingById);
 bookingRouter.post('/car/cancel', protect, requireRole('customer'), cancelBooking);
 
+bookingRouter.get('/driver/:driverId/availability', getDriverAvailability);
 bookingRouter.post('/driver/create', protect, requireRole('customer'), createDriverBooking);
 bookingRouter.post('/driver/upload-payment-proof', protect, requireRole('customer'), upload.single('proof'), uploadDriverBookingPaymentProof);
 bookingRouter.get('/driver/my-bookings', protect, requireRole('customer'), getUserDriverBookings);
